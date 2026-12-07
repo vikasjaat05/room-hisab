@@ -3671,3 +3671,84 @@ h1 {
     padding: 5px 6px;
   }
 }
+
+/* Delete confirmation: who is deleting */
+.confirm-who {
+  margin-top: 18px;
+}
+.confirm-who .field-label {
+  margin: 0 0 8px;
+}
+.confirm-who small {
+  display: block;
+  margin-top: 7px;
+  font-size: 11px;
+  color: #7b8a9f;
+}
+
+/* Room › Deleted entries */
+.deleted-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 23px 12px;
+}
+.deleted-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.deleted-list .transaction-title {
+  max-width: none;
+  min-width: 0;
+}
+.deleted-by {
+  text-align: right;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.deleted-by strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.deleted-by strong.unknown {
+  color: var(--red);
+}
+.deleted-by small {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #93a7c2;
+}
+.deleted-stale {
+  margin: 0 23px 12px;
+}
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .deleted-list {
+    padding: 0 16px 8px;
+  }
+  .deleted-list li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .deleted-by {
+    text-align: left;
+    padding-left: 50px;
+  }
+  .deleted-stale {
+    margin: 0 16px 12px;
+  }
+}

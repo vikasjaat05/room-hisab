@@ -108,6 +108,53 @@ export function monthLabelShort(mk) {
   return `${months[parseInt(m, 10) - 1]} '${y.slice(2)}`;
 }
 
+// ── Deleted records log (see supabase/deleted-records.sql) ──
+// The database trigger reads this header to record who deleted a row. The app
+// has no login, so the name is whoever the person on this device says they are.
+function withDeletedBy(query, deletedBy) {
+  const name = String(deletedBy || "").trim();
+  return name
+    ? query.setHeader("x-deleted-by", encodeURIComponent(name))
+    : query;
+}
+
+// Returns { missing: true } when the log table has not been created yet.
+export async function fetchDeletedRecords(limit = 200) {
+  const { data, error, status } = await supabase
+    .from("deleted_records")
+    .select("id, table_name, record_id, record, deleted_by, deleted_at")
+    .order("deleted_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit)
+    .abortSignal(AbortSignal.timeout(12000));
+  if (error) {
+    if (status === 404 || ["PGRST205", "42P01"].includes(error.code))
+      return { missing: true, rows: [] };
+    throw error;
+  }
+  return {
+    missing: false,
+    rows: data.map((r) => {
+      const rec = r.record || {};
+      const system = rec.paid_by === "__SYSTEM__";
+      return {
+        id: r.id,
+        type: r.table_name === "expenses" ? "expense" : "payment",
+        system,
+        description: rec.description || "",
+        category: rec.category || "other",
+        paidBy: rec.paid_by || "",
+        paidTo: rec.paid_to || "",
+        note: system ? "" : rec.note || "",
+        amount: parseFloat(rec.amount) || 0,
+        date: rec.date || "",
+        deletedBy: r.deleted_by,
+        deletedAt: r.deleted_at,
+      };
+    }),
+  };
+}
+
 // ── Expenses ──────────────────────────────────────────────
 export async function fetchExpenses() {
   const data = await fetchRows("expenses");
@@ -157,10 +204,11 @@ export async function updateExpense(id, fields) {
   if (error) throw error;
 }
 
-export async function deleteExpense(id) {
-  const { error } = await supabase
-    .from("expenses")
-    .delete()
+export async function deleteExpense(id, deletedBy) {
+  const { error } = await withDeletedBy(
+    supabase.from("expenses").delete(),
+    deletedBy,
+  )
     .eq("id", id)
     .select("id")
     .single();
@@ -247,10 +295,11 @@ export async function updatePayment(id, fields) {
   if (error) throw error;
 }
 
-export async function deletePayment(id) {
-  const { error } = await supabase
-    .from("payments")
-    .delete()
+export async function deletePayment(id, deletedBy) {
+  const { error } = await withDeletedBy(
+    supabase.from("payments").delete(),
+    deletedBy,
+  )
     .eq("id", id)
     .select("id")
     .single();

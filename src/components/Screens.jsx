@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CATEGORIES,
   calcBalances,
   getDaysInMonth,
   monthLabel,
   todayKey,
+  fetchDeletedRecords,
 } from "../data/store";
+import { supabase } from "../data/supabase";
 import { Avatar, Empty, Icon, Modal } from "./ui";
 
 const money = (value) =>
@@ -1460,5 +1462,154 @@ export function Settlements({
         </div>
       </section>
     </>
+  );
+}
+
+const deletedAtLabel = (iso) =>
+  new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+
+export function DeletedLog({ members }) {
+  const [state, setState] = useState({ status: "loading", rows: [] });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    let version = 0;
+    async function load() {
+      const current = ++version;
+      try {
+        const { missing, rows } = await fetchDeletedRecords();
+        if (alive && current === version)
+          setState({ status: missing ? "missing" : "ready", rows });
+      } catch {
+        if (alive && current === version)
+          setState((prev) => ({
+            ...prev,
+            status: prev.rows.length ? "stale" : "error",
+          }));
+      }
+    }
+    load();
+    const channel = supabase
+      .channel(`room-hisab-deleted-${attempt}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "deleted_records" },
+        load,
+      )
+      .subscribe();
+    return () => {
+      alive = false;
+      supabase.removeChannel(channel);
+    };
+  }, [attempt]);
+  const retry = () => {
+    setState((prev) => ({ ...prev, status: "loading" }));
+    setAttempt((n) => n + 1);
+  };
+  const { status, rows } = state;
+  return (
+    <section className="panel deleted-panel">
+      <SectionHeader
+        title="Deleted entries"
+        subtitle="Har delete yahan record hota hai: kya tha, kisne delete kiya, kab. This log cannot be edited or cleared from the app."
+      />
+      {status === "loading" && !rows.length ? (
+        <div className="loading-state">
+          <span className="loader" />
+          <p>Deleted entries load ho rahe hain…</p>
+        </div>
+      ) : status === "missing" ? (
+        <Empty
+          title="Delete log is not set up yet"
+          text="Run supabase/deleted-records.sql once in the Supabase SQL Editor. Deletes made before that are not recorded."
+        />
+      ) : status === "error" ? (
+        <Empty
+          title="Could not load deleted entries"
+          text="Connection check karke dobara try karein."
+          action={
+            <button className="button secondary" onClick={retry}>
+              Retry
+            </button>
+          }
+        />
+      ) : !rows.length ? (
+        <Empty
+          title="Kuch delete nahi hua"
+          text="Deleted expenses and payments will show up here."
+        />
+      ) : (
+        <>
+          {status === "stale" && (
+            <div className="note deleted-stale" role="alert">
+              Showing the last loaded list. Could not refresh.{" "}
+              <button className="link-button" onClick={retry}>
+                Retry
+              </button>
+            </div>
+          )}
+          <ul className="deleted-list">
+            {rows.map((row) => (
+              <li key={row.id}>
+                <div className="transaction-title">
+                  <span
+                    className={`category-icon category-${row.type === "expense" ? row.category : "payment"}`}
+                  >
+                    {row.type === "expense" ? (
+                      cat(row.category).icon
+                    ) : (
+                      <Icon name="transfer" size={19} />
+                    )}
+                  </span>
+                  <div>
+                    <strong>
+                      {row.system
+                        ? "Room settings record"
+                        : row.type === "expense"
+                          ? row.description || "Expense"
+                          : `${row.paidBy} → ${row.paidTo}`}
+                    </strong>
+                    <small>
+                      {row.type === "expense" ? "Expense" : "Payment"}
+                      {!row.system && (
+                        <>
+                          {" "}
+                          · {money(row.amount)}
+                          {row.type === "expense" && ` · ${row.paidBy} ne diya`}
+                          {row.date && ` · ${dateLabel(row.date)}`}
+                        </>
+                      )}
+                    </small>
+                  </div>
+                </div>
+                <div className="deleted-by">
+                  <span>
+                    Deleted by{" "}
+                    <strong
+                      className={
+                        members.includes(row.deletedBy) ? "" : "unknown"
+                      }
+                    >
+                      {row.deletedBy}
+                    </strong>
+                  </span>
+                  <small>
+                    <time dateTime={row.deletedAt}>
+                      {deletedAtLabel(row.deletedAt)}
+                    </time>
+                  </small>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }

@@ -257,14 +257,23 @@ export function ConfirmModal({
   onConfirm,
   onClose,
   danger = true,
+  askName = null,
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [name, setName] = useState(() =>
+    askName?.options.includes(askName.initial) ? askName.initial : "",
+  );
+  const nameId = useId();
   async function confirm() {
+    if (askName && !name) {
+      setError("Choose your name first.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await onConfirm();
+      await onConfirm(name);
       onClose();
     } catch (e) {
       setError(e.message || "Could not save. Please try again.");
@@ -279,6 +288,31 @@ export function ConfirmModal({
         </div>
         <p className="confirm-text">{text}</p>
         {detail && <div className="note">{detail}</div>}
+        {askName && (
+          <div className="confirm-who">
+            <label className="field-label" htmlFor={nameId}>
+              {askName.label}
+            </label>
+            <select
+              id={nameId}
+              className="input"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              disabled={busy}
+            >
+              <option value="">Choose your name</option>
+              {askName.options.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+            {askName.hint && <small>{askName.hint}</small>}
+          </div>
+        )}
         {error && (
           <div className="form-error" role="alert">
             {error}

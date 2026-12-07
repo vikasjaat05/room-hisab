@@ -24,6 +24,7 @@ import {
   Members,
   Stay,
   Settlements,
+  DeletedLog,
 } from "./components/Screens";
 import "./index.css";
 
@@ -34,6 +35,14 @@ const NAV = [
   ["members", "users", "Room"],
 ];
 const CACHE = "room_hisab_snapshot_v2";
+const DELETER_KEY = "room_hisab_deleted_by";
+function rememberedDeleter() {
+  try {
+    return localStorage.getItem(DELETER_KEY) || "";
+  } catch {
+    return "";
+  }
+}
 function cached() {
   try {
     const data = JSON.parse(localStorage.getItem(CACHE));
@@ -295,12 +304,23 @@ export default function App() {
       text: `${item.description || `${item.paidBy} → ${item.paidTo}`} · ₹${item.amount.toLocaleString("en-IN")}`,
       detail:
         "Yeh entry delete karni hai? Everyone’s balance will be recalculated. This cannot be undone.",
-      onConfirm: async () => {
+      askName: {
+        label: "Who is deleting?",
+        options: roster.filter((m) => !m.archivedAfter).map((m) => m.name),
+        initial: rememberedDeleter(),
+        hint: "Saved with the deleted entry. Room › Deleted shows it to everyone.",
+      },
+      onConfirm: async (deletedBy) => {
         await mutate(() =>
           item.type === "expense"
-            ? deleteExpense(item.id)
-            : deletePayment(item.id),
+            ? deleteExpense(item.id, deletedBy)
+            : deletePayment(item.id, deletedBy),
         );
+        try {
+          localStorage.setItem(DELETER_KEY, deletedBy);
+        } catch {
+          /* Remembering the name is optional. */
+        }
         const key = item.type === "expense" ? "expenses" : "payments";
         setData((prev) => ({
           ...prev,
@@ -534,8 +554,10 @@ export default function App() {
   const currentPage =
     tab === "stay"
       ? "Stay & split"
-      : NAV.find((n) => n[0] === tab)?.[2] || "Home";
-  const activeNav = tab === "stay" ? "members" : tab;
+      : tab === "deleted"
+        ? "Deleted entries"
+        : NAV.find((n) => n[0] === tab)?.[2] || "Home";
+  const activeNav = tab === "stay" || tab === "deleted" ? "members" : tab;
   const outstanding = Object.values(balance.net).reduce((a, b) => a + b, 0);
   const startExpense = () =>
     setEntry({ type: "expense", paidBy: viewedMember });
@@ -702,6 +724,7 @@ export default function App() {
                     transactions: "Har kharch aur payment ka poora record.",
                     members: "Roommates aur unke monthly shares manage karein.",
                     stay: "Jitne din rahe, utna share. Ya sab mein barabar.",
+                    deleted: "Kisne kya delete kiya, aur kab.",
                     settlements: "Paise dene ke baad payment record karein.",
                   }[tab]
                 }
@@ -762,7 +785,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {(tab === "members" || tab === "stay") && (
+          {(tab === "members" || tab === "stay" || tab === "deleted") && (
             <div
               className="room-tabs"
               role="tablist"
@@ -781,6 +804,13 @@ export default function App() {
                 onClick={() => navigateTo("stay")}
               >
                 <Icon name="calendar" size={18} /> Stay & split
+              </button>
+              <button
+                role="tab"
+                aria-selected={tab === "deleted"}
+                onClick={() => navigateTo("deleted")}
+              >
+                <Icon name="trash" size={18} /> Deleted
               </button>
             </div>
           )}
@@ -835,6 +865,9 @@ export default function App() {
                     notify("Stay days and split updated.");
                   }}
                 />
+              )}
+              {tab === "deleted" && (
+                <DeletedLog members={roster.map((m) => m.name)} />
               )}
               {tab === "settlements" && (
                 <Settlements

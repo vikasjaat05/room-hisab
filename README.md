@@ -35,6 +35,12 @@ Member settings use a reserved system record in the existing `payments` table: I
 
 This is the existing shared-room workspace, not a separate account or multiple-room authentication system. Supabase access policies remain managed in the connected project. The browser uses only the public anon key; never use a service role key as a Vite environment variable.
 
+## Deleted entries log
+
+Run [`supabase/deleted-records.sql`](supabase/deleted-records.sql) once in the Supabase SQL Editor (safe to re-run). It adds a `deleted_records` table and an `AFTER DELETE` trigger on `expenses` and `payments` that copies every deleted row, including deletes made outside the app.
+
+The delete dialog asks **Who is deleting?** and sends that name in the `x-deleted-by` header. The app has no login, so the name is what the person on that device chose; deletes from the SQL editor or other clients are logged as `unknown (outside app)`. **Room › Deleted** lists the log with live updates. The anon key can only read the table, so the log cannot be edited or cleared from the app. Until the SQL is run, deletes still work but are not logged, and the Deleted tab shows setup instructions.
+
 ## Verify
 
 ```sh

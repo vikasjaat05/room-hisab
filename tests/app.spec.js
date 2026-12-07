@@ -28,16 +28,29 @@ const initial = () => ({
     },
   ],
   payments: [],
+  deleted_records: [],
 });
 async function setup(page, options = {}) {
   const db = initial();
+  if (options.noDeleteLog) delete db.deleted_records;
   const requests = [];
   let failNext = false;
   await page.route("**/rest/v1/**", async (route) => {
     const req = route.request();
     const table = new URL(req.url()).pathname.split("/").at(-1);
     const method = req.method();
-    if (!db[table]) return route.fulfill({ status: 404, json: [] });
+    if (!db[table])
+      return route.fulfill({
+        status: 404,
+        // What PostgREST returns before supabase/deleted-records.sql is run.
+        json:
+          table === "deleted_records"
+            ? {
+                code: "PGRST205",
+                message: `Could not find the table 'public.${table}' in the schema cache`,
+              }
+            : [],
+      });
     if (method === "GET") {
       if (options.offline) return route.abort("failed");
       return route.fulfill({ json: db[table] });
@@ -69,6 +82,19 @@ async function setup(page, options = {}) {
     if (method === "DELETE") {
       result = db[table].find((e) => e.id === id);
       db[table] = db[table].filter((e) => e.id !== id);
+      // Mirrors the AFTER DELETE trigger in supabase/deleted-records.sql.
+      const header = req.headers()["x-deleted-by"];
+      if (result && db.deleted_records)
+        db.deleted_records.unshift({
+          id: db.deleted_records.length + 1,
+          table_name: table,
+          record_id: String(result.id),
+          record: result,
+          deleted_by: header
+            ? decodeURIComponent(header)
+            : "unknown (outside app)",
+          deleted_at: "2026-12-07T05:12:00Z",
+        });
     }
     await route.fulfill({ json: result || {} });
   });
@@ -82,6 +108,10 @@ async function setup(page, options = {}) {
       failNext = true;
     },
   };
+}
+async function confirmDelete(page, name = "Vikas") {
+  await page.getByLabel("Who is deleting?").selectOption(name);
+  await page.getByRole("button", { name: "Yes, delete" }).click();
 }
 async function navigate(page, label) {
   const names = {
@@ -137,7 +167,7 @@ test("delete asks Yes/No, cancel keeps data, confirm persists removal", async ({
   await page
     .getByRole("button", { name: "Delete Weekly groceries", exact: true })
     .click();
-  await page.getByRole("button", { name: "Yes, delete" }).click();
+  await confirmDelete(page);
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.locator(".stat-value").first()).toHaveText("₹20");
   expect(db.expenses).toHaveLength(2);
@@ -344,7 +374,7 @@ test("failed deletion keeps entry and confirmation open", async ({ page }) => {
     .getByRole("button", { name: "Delete Fresh milk", exact: true })
     .click();
   api.fail();
-  await page.getByRole("button", { name: "Yes, delete" }).click();
+  await confirmDelete(page);
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("Save nahi hua");
   expect(api.db.expenses.some((e) => e.id === 102)).toBe(true);
@@ -499,4 +529,64 @@ test("reports stay collapsed, room stay tab works and old records are reachable 
   await expect(
     page.getByLabel("Stay days for Vikas", { exact: true }),
   ).toBeVisible();
+});
+
+test("delete records who deleted it and shows it in Room › Deleted", async ({
+  page,
+}) => {
+  const { db } = await setup(page);
+  await page
+    .getByRole("button", { name: "Delete Weekly groceries", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Choose your name first.");
+  expect(db.expenses).toHaveLength(3);
+  await confirmDelete(page, "Chandr");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(db.deleted_records[0]).toMatchObject({
+    table_name: "expenses",
+    deleted_by: "Chandr",
+  });
+
+  // The name is remembered on this device for the next delete.
+  await page
+    .getByRole("button", { name: "Delete Fresh milk", exact: true })
+    .click();
+  await expect(page.getByLabel("Who is deleting?")).toHaveValue("Chandr");
+  await page.getByRole("button", { name: "No, cancel" }).click();
+
+  db.deleted_records.push({
+    id: 99,
+    table_name: "payments",
+    record_id: "500",
+    record: { id: 500, paid_by: "Unus", paid_to: "Vikas", amount: 50 },
+    deleted_by: "unknown (outside app)",
+    deleted_at: "2026-12-01T10:00:00Z",
+  });
+  await navigate(page, "Members");
+  await page.getByRole("tab", { name: "Deleted" }).click();
+  const list = page.locator(".deleted-list li");
+  await expect(list).toHaveCount(2);
+  await expect(list.first()).toContainText("Weekly groceries");
+  await expect(list.first()).toContainText("Deleted by Chandr");
+  await expect(list.nth(1)).toContainText("Unus → Vikas");
+  await expect(list.nth(1)).toContainText("unknown (outside app)");
+});
+
+test("deleted view explains setup when the log table is missing", async ({
+  page,
+}) => {
+  await setup(page, { noDeleteLog: true });
+  await navigate(page, "Members");
+  await page.getByRole("tab", { name: "Deleted" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Delete log is not set up yet" }),
+  ).toBeVisible();
+  await page.locator(".sidebar").getByRole("button", { name: "Home" }).click();
+  await page
+    .getByRole("button", { name: "Delete Fresh milk", exact: true })
+    .click();
+  await confirmDelete(page, "Unus");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.locator(".stat-value").first()).toHaveText("₹100");
 });
